@@ -1,0 +1,58 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ─── Users ───────────────────────────────────────────────────────────────
+    // Any authenticated user can read profiles (needed for partner search by username)
+    // Only the owner can write their own profile
+    match /users/{userId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && request.auth.uid == userId;
+      allow update: if request.auth != null && (
+        // Owner can update their own profile
+        request.auth.uid == userId ||
+        // A partner can only set partner_id + partner_locked (linking)
+        (
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['partner_id', 'partner_locked']) &&
+          request.resource.data.partner_locked == true &&
+          request.resource.data.partner_id == request.auth.uid
+        )
+      );
+    }
+
+    // ─── Messages ─────────────────────────────────────────────────────────────
+    // Only participants in the conversation can read messages
+    // Only the sender can create a message
+    // Only the receiver can mark as delivered
+    match /messages/{messageId} {
+      allow read: if request.auth != null && (
+        request.auth.uid == resource.data.sender_id ||
+        request.auth.uid == resource.data.receiver_id
+      );
+      allow create: if request.auth != null &&
+        request.auth.uid == request.resource.data.sender_id &&
+        request.resource.data.conversation_id ==
+          (request.resource.data.sender_id < request.resource.data.receiver_id
+            ? request.resource.data.sender_id + '_' + request.resource.data.receiver_id
+            : request.resource.data.receiver_id + '_' + request.resource.data.sender_id);
+      allow update: if request.auth != null &&
+        request.auth.uid == resource.data.receiver_id &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['delivered_at']);
+    }
+
+    // ─── Analyses ─────────────────────────────────────────────────────────────
+    match /analyses/{analysisId} {
+      allow read: if request.auth != null &&
+        request.auth.uid == resource.data.user_id;
+      allow create: if request.auth != null &&
+        request.auth.uid == request.resource.data.user_id;
+    }
+
+    // ─── Push tokens ──────────────────────────────────────────────────────────
+    match /push_tokens/{userId} {
+      allow read, write: if request.auth != null &&
+        request.auth.uid == userId;
+    }
+  }
+}
